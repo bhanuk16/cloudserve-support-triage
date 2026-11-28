@@ -17,6 +17,14 @@ from .schemas import Citation, DraftAnswer, Passage, Ticket
 
 PROMPT_FILE = "generate_answer.v1.md"
 _MARKER = re.compile(r"\[([A-Z]+-[A-Z]+-\d{3}#[a-z_]+)\]")
+_ID = r"[A-Z]+-[A-Z]+-\d{3}#[a-z_]+"
+_MULTI = re.compile(rf"\[\s*({_ID}(?:\s*[,;]\s*{_ID})+)\s*\]")
+
+
+def split_multi_markers(text: str) -> str:
+    """Models often cite several passages in one bracket: "[A#x, B#y]". Downstream checks expect
+    one id per bracket, so rewrite it as "[A#x][B#y]" (no ids are added or removed)."""
+    return _MULTI.sub(lambda m: "".join(f"[{i}]" for i in re.findall(_ID, m.group(1))), text)
 
 
 def _neutralise(text: str) -> str:
@@ -57,10 +65,10 @@ def generate(ticket: Ticket, passages: list[Passage], llm: LLMClient | None = No
         data = parse_output(resp.content)
     except ValueError:
         return DraftAnswer(answer="", insufficient_evidence=True, prompt_version=prompt_tag, model=resp.model,
-                           from_cache=resp.from_cache, throttle_ms=resp.throttle_ms)
+                           from_cache=resp.from_cache, throttle_ms=resp.throttle_ms, parse_error=True)
 
     supplied = {p.passage_id: p for p in passages}
-    answer = str(data.get("answer") or "").strip()
+    answer = split_multi_markers(str(data.get("answer") or "").strip())
     citations: list[Citation] = []
     for c in data.get("citations") or []:
         pid = str((c or {}).get("passage_id", "")).strip()

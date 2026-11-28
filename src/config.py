@@ -48,6 +48,14 @@ class Settings:
     llm_timeout_s: float = _float("LLM_TIMEOUT_SECONDS", 20.0)
     llm_max_retries: int = _int("LLM_MAX_RETRIES", 3)
     llm_min_interval_s: float = _float("LLM_MIN_INTERVAL_SECONDS", 0.0)
+    # output budget per call. Thinking models (Gemini 2.5/3.x, o-series) spend part of it on
+    # hidden reasoning, so 600 can leave only a few visible tokens and truncate the JSON.
+    llm_max_tokens: int = _int("LLM_MAX_TOKENS", 2048)
+    # optional OpenAI-style reasoning_effort (e.g. low / minimal / none); empty = not sent
+    llm_reasoning_effort: str = os.getenv("LLM_REASONING_EFFORT", "").strip().lower()
+    llm_backoff_cap_s: float = _float("LLM_BACKOFF_CAP_SECONDS", 60.0)
+    llm_breaker_threshold: int = _int("LLM_BREAKER_THRESHOLD", 4)
+    llm_breaker_cooldown_s: float = _float("LLM_BREAKER_COOLDOWN_SECONDS", 30.0)
 
     # --- paths ---
     data_dir: Path = _path("DATA_DIR", "data")

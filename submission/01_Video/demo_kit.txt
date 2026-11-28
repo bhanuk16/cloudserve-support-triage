@@ -1,0 +1,72 @@
+DEMO KIT — everything runs in ONE PowerShell window
+=====================================================
+
+BEFORE YOU PRESS RECORD (do once):
+  cd $HOME\Desktop\FDE\FDE_Capstone_Complete\cloudserve-triage
+  Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+  .\.venv\Scripts\Activate.ps1
+  python -m src.killswitch off          # make sure automatic answering is on
+  python -m src.demo DEMO-1             # rehearsal: must say AUTO_RESPOND
+                                        #   if not, use DEMO-1B or DEMO-1C below
+  cls
+  Do NOT delete storage\llm_cache.db (it makes the full run quick and free).
+
+
+--- 7:00  TESTS (one command) -----------------------------------------
+  python -m pytest -q
+      expected: 47 passed
+
+
+--- 8:00  SUCCESS ------------------------------------------------------
+  cls
+  python -m src.demo DEMO-1
+      expected: ACTION AUTO_RESPOND, guardrails all passed, reply with [1] sources
+  backups:   python -m src.demo DEMO-1B      (login problem)
+             python -m src.demo DEMO-1C      (pagination question)
+
+
+--- 9:15  ESCALATION ---------------------------------------------------
+  cls
+  python -m src.demo DEMO-2
+      expected: ACTION ESCALATE (security), handover to support engineer
+
+
+--- 10:30  GUARDRAIL BLOCK ---------------------------------------------
+  cls
+  python -m src.demo DEMO-3
+      expected: ACTION BLOCK, BLOCKED by input_integrity
+
+
+--- 11:00  AUDIT TRAIL -------------------------------------------------
+  cls
+  python -m src.decision_log --ticket DEMO-1 | Select-Object -First 45
+  python -m src.decision_log --verify
+      expected: OK: <n> records checked — ok
+
+
+--- 12:00  FULL UNATTENDED RUN (80 tickets) ----------------------------
+  cls
+  python -m evaluation.harness --input data\validation_tickets.json --output evaluation\results\video
+      expected last line: Done: 80 processed — 57 answered, 21 escalated, 2 blocked. Decision log reconciles.
+  notepad evaluation\results\video\metrics_report.md
+
+
+--- 13:00  KILL SWITCH + A REAL FAILURE --------------------------------
+  cls
+  python -m src.killswitch on
+  python -m src.demo DEMO-1
+      expected: ACTION ESCALATE, reason mentions the kill switch
+  python -m src.killswitch off
+  notepad evaluation\results\live_run2_truncation\metrics_report.md
+
+
+--- 14:00  NUMBERS -----------------------------------------------------
+  notepad evaluation\results\live\metrics_report.md
+
+
+Optional, your own ticket text:
+  python -m src.demo --body "my deployment keeps dying after the new release" --channel chat
+
+If something goes wrong on camera: stop, fix, re-record only that section.
+If DEMO-1 escalates live: say so honestly ("the model was not confident enough this time, so it
+went to a person — which is the behaviour we want") and run DEMO-1B.

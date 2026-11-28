@@ -175,11 +175,12 @@ class Pipeline:
             upd.update(action=Action.ESCALATE, rule_id="GEN-NOEVIDENCE",
                        reason="The documentation retrieved did not contain enough to answer this safely, so the system "
                               "declined to answer rather than guess.")
-            reason = "model reported insufficient evidence"
+            reason = ("model output was not valid JSON; treated as insufficient evidence" if draft.parse_error
+                      else "model reported insufficient evidence or gave no valid citations")
         self.dlog.write(run_id=s["run_id"], ticket_id=t.ticket_id, stage="generation",
                         model={"name": draft.model, "provider": self.llm.provider, "cached": draft.from_cache},
                         prediction={"insufficient_evidence": draft.insufficient_evidence,
-                                    "answer_chars": len(draft.answer)},
+                                    "answer_chars": len(draft.answer), "parse_error": draft.parse_error},
                         sources_used=[{"doc_id": c.passage_id} for c in draft.citations],
                         action_taken=(upd.get("action") or Action.AUTO_RESPOND).value, reason=reason,
                         prompt_version=draft.prompt_version, requirement_ids=[REQ["generate"], REQ["cite"]])

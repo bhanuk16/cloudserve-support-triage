@@ -81,6 +81,7 @@ class DraftAnswer(BaseModel):
     model: str = ""
     from_cache: bool = False
     throttle_ms: float = 0.0
+    parse_error: bool = False  # output was not valid JSON (kept apart from a genuine decline)
 
 
 class GuardrailResult(BaseModel):

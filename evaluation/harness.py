@@ -112,6 +112,7 @@ def run(input_path: Path, output_dir: Path, limit: int | None = None, metrics_po
     meta["finished_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     meta["wall_clock_s"] = round(time.perf_counter() - t0, 1)
     meta["llm_circuit_breaker"] = pipe.llm.breaker.state if hasattr(pipe.llm, "breaker") else "n/a"
+    meta["llm_client_stats"] = dict(getattr(pipe.llm, "stats", {}))
     report = compute(tickets[: len(outcomes)], outcomes, pipe.dlog.count_final(run_id), meta)
     ok, n_rec, msg = pipe.dlog.verify_chain()
     report["governance"]["decision_log_integrity"] = {"hash_chain_ok": ok, "records_checked": n_rec, "detail": msg}
@@ -171,7 +172,9 @@ def render_markdown(r: dict) -> str:
               f"| Intent macro precision / recall | {c['intent_macro_precision']} / {c['intent_macro_recall']} | ≥0.85 |",
               f"| Urgency accuracy | {c['urgency_accuracy']} | — |",
               f"| Retrieval hit rate | {t['retrieval_hit_rate_pct']}% | — |",
-              f"| Citation accuracy (automated) | {t['citation_accuracy_pct']}% | ≥95% |",
+              f"| Citation accuracy (automated, all auto-answers) | {t['citation_accuracy_pct']}% | ≥95% |",
+              f"| Citation accuracy (tickets with labelled articles) | {t.get('citation_accuracy_labelled_pct')}% | ≥95% |",
+              f"| Auto-answered although labelled not answerable | {t.get('auto_answered_labelled_unanswerable')} | — |",
               f"| Routing agreement with labels | {t['routing']['accuracy_pct']}% | — |",
               f"| Grounding guardrail block rate | {t['grounding_guardrail_block_rate_pct']}% | — |"]
         L += ["", "### Calibration (intent)", "| Band | n | Stated | Observed | Gap (pts) |", "|---|---|---|---|---|"]

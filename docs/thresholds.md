@@ -26,3 +26,15 @@ All thresholds live in configuration (`config/routing_policy.json`, `.env`) so t
 ## To do after the first live run
 
 Re-check the grounding block rate, the share of "insufficient evidence" declines, and the routing confusion on the **validation** set, then adjust and record any change in the PRD revision log. Do not tune on the hidden set.
+
+## Live-run record (22 November 2026, validation set, gemini-3.5-flash)
+
+| Run | Answered / escalated / blocked | Grounding block rate | Note |
+|---|---|---|---|
+| 3 | 38 / 21 / 21 | 33.9% | Checker faults: numbered steps split into fragments, step numbers treated as facts, numbers written as words not recognised, several ids in one bracket not parsed |
+| 4 (final) | 57 / 21 / 2 | 3.4% | After the checker fixes; thresholds unchanged (`GROUNDING_MIN_SIM` 0.40, answerable 0.60) |
+
+The answerability threshold was not changed: on the development set, raising it from 0.60 to 0.80 lowers the share of
+passing tickets labelled not answerable only from 23% to 18%, while the share of answerable tickets that pass falls
+from 84% to 27%. In the final run 17 of 57 automatic answers are on tickets labelled not answerable; whether they help
+is settled by the human review sample, not by moving the threshold.

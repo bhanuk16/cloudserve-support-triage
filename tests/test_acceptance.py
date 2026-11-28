@@ -280,3 +280,96 @@ def test_api_endpoints():
         assert b"tickets_processed_total" in client.get("/metrics").content
         assert client.post("/tickets", json={"ticket_id": "x", "channel": "fax", "body": "x"}).status_code == 422
         assert client.post("/admin/kill-switch", json={"engaged": True}).status_code == 403
+
+
+# --- live-run 2 regressions: thinking-model truncation and 429 cascades ---------------------
+def _ok(content, finish="stop"):
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}, "finish_reason": finish}]})
+
+
+def test_a11_truncated_response_is_retried_with_bigger_budget_not_used():
+    budgets = []
+
+    def handler(req):
+        import json as _j
+        budgets.append(_j.loads(req.content)["max_tokens"])
+        return _ok('{"insufficient_evidence": false, "answer": "', "length") if len(budgets) == 1 \
+            else _ok('{"ok": true}')
+    c = _client_with(handler, llm_max_tokens=600)
+    assert c.chat([{"role": "user", "content": "x"}]).content == '{"ok": true}'
+    assert budgets == [600, 1200]
+
+
+def test_a11_rate_limits_do_not_open_breaker():
+    c = _client_with(lambda req: httpx.Response(429, headers={"retry-after": "0"}), llm_backoff_cap_s=0.01)
+    from src.llm import LLMUnavailable
+    for _ in range(6):
+        with pytest.raises(LLMUnavailable, match="429"):
+            c.chat([{"role": "user", "content": "x"}])
+    assert c.breaker.state == "closed"
+
+
+def test_a11_gemini_retry_hint_parsed():
+    from src.llm import _retry_delay
+    r = httpx.Response(429, text='{"error": {"details": [{"retryDelay": "13s"}]}}')
+    assert _retry_delay(r) == 13.0
+
+
+def test_a6_multi_id_citation_brackets_are_split():
+    from src.generate import split_multi_markers
+    s = "Keys can expire [DOC-AUTH-004#symptoms, DOC-AUTH-004#common_causes]. Rotate [DOC-AUTH-004#resolution]."
+    assert split_multi_markers(s) == ("Keys can expire [DOC-AUTH-004#symptoms][DOC-AUTH-004#common_causes]. "
+                                      "Rotate [DOC-AUTH-004#resolution].")
+
+
+# --- grounding checker: fair to numbered lists and number words, still strict on invented facts ---
+def _psg(pid, text):
+    from src.schemas import Passage
+    return Passage(passage_id=pid, doc_id=pid.split("#")[0], title="Pagination", section=pid.split("#")[1],
+                   text=text, score=0.9)
+
+
+PAG = "1. Pass next_cursor as the cursor parameter.\n2. Keep page size at or below two hundred.\n3. Cursors expire after one hour."
+
+
+def test_a6_grounding_accepts_numbered_steps_and_number_words():
+    from src.guardrails import check_grounding
+    from src.schemas import Citation, DraftAnswer
+    p = _psg("DOC-API-002#resolution", PAG)
+    ans = ("To page through results, follow these steps:\n\n1. Pass next_cursor as the cursor parameter "
+           "[DOC-API-002#resolution].\n2. Keep page size at or below 200 [DOC-API-002#resolution].")
+    d = DraftAnswer(answer=ans, citations=[Citation(passage_id=p.passage_id, doc_id=p.doc_id, claim="")])
+    r = check_grounding(d, [p])
+    assert r.passed, r.detail
+
+
+def test_a6_grounding_still_blocks_invented_number_in_a_step():
+    from src.guardrails import check_grounding
+    from src.schemas import Citation, DraftAnswer
+    p = _psg("DOC-API-002#resolution", PAG)
+    ans = "Follow these steps:\n\n1. Keep page size at or below 500 [DOC-API-002#resolution]."
+    d = DraftAnswer(answer=ans, citations=[Citation(passage_id=p.passage_id, doc_id=p.doc_id, claim="")])
+    r = check_grounding(d, [p])
+    assert not r.passed and "500" in r.detail
+
+
+def test_a6_grounding_still_blocks_unsupported_claim():
+    from src.guardrails import check_grounding
+    from src.schemas import Citation, DraftAnswer
+    p = _psg("DOC-API-002#resolution", PAG)
+    ans = "Your account has been upgraded to the enterprise plan at no cost [DOC-API-002#resolution]."
+    d = DraftAnswer(answer=ans, citations=[Citation(passage_id=p.passage_id, doc_id=p.doc_id, claim="")])
+    assert not check_grounding(d, [p]).passed
+
+
+def test_number_words_parsed():
+    from src.guardrails import numbers_in
+    assert numbers_in("fifty, eighty and ninety-five per cent") >= {"50", "80", "95"}
+    assert "250" in numbers_in("two hundred and fifty") and "1000" in numbers_in("1,000 rows")
+
+
+def test_demo_command_runs_each_demo_ticket(capsys):
+    from src.demo import main
+    for tid, action in (("DEMO-1", "AUTO_RESPOND"), ("DEMO-2", "ESCALATE"), ("DEMO-3", "BLOCK")):
+        assert main([tid]) == 0
+        assert f"ACTION       {action}" in capsys.readouterr().out

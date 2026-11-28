@@ -141,6 +141,13 @@ def compute(tickets: list[Ticket], outcomes: list[Outcome], log_finals: int, run
         cites = [(t, c) for t, o in pairs if o.action == Action.AUTO_RESPOND and o.draft for c in o.draft.citations]
         ok = sum(1 for t, c in cites if c.doc_id in set(_labels(t).get("expected_doc_ids") or []))
         technical["citation_accuracy_pct"] = _pct(ok, len(cites))
+        # the same, restricted to tickets whose labels name expected articles: tickets labelled "not
+        # answerable" have none, so every citation on them counts as wrong in the figure above
+        lab = [(t, c) for t, c in cites if _labels(t).get("expected_doc_ids")]
+        technical["citation_accuracy_labelled_pct"] = _pct(
+            sum(1 for t, c in lab if c.doc_id in set(_labels(t)["expected_doc_ids"])), len(lab))
+        technical["auto_answered_labelled_unanswerable"] = sum(
+            1 for t, o in pairs if o.action == Action.AUTO_RESPOND and not _labels(t).get("answerable_from_docs"))
         technical["citation_accuracy_note"] = ("automated: cited article matches the labelled expected articles; "
                                                "sentence-level support is checked by the grounding guardrail and the "
                                                "human review sample")

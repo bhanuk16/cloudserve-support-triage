@@ -70,9 +70,49 @@ _COMMITMENT_RE = re.compile("|".join(_COMMITMENT), re.I)
 _LEAK_MARKERS = ("insufficient_evidence", "Rules — follow all", "<passage", "<ticket", "You are drafting the first reply")
 _MARKER = re.compile(r"\s*\[([A-Z]+-[A-Z]+-\d{3}#[a-z_]+)\]")
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
-_COURTESY = re.compile(r"^(thanks|thank you|hi|hello|sorry|apologies|we understand|i understand|happy to help|"
+_LIST_MARK = re.compile(r"^\s*(?:\d{1,2}[.)]|[-*\u2022])\s+")
+_COURTESY = re.compile(r"^(thanks|thank you|hi|hello|sorry|apologies|we understand|i understand|happy to help|welcome|"
                        r"let us know|please (let|reply|get)|if (this|that|the issue) (does not|doesn't|persists)|"
                        r"hope this helps)", re.I)
+
+
+_UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+                                    "fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+_TENS = {w: 10 * i for i, w in enumerate("_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()) if i >= 2}
+_SCALES = {"hundred": 100, "thousand": 1000, "million": 1_000_000}
+
+
+def numbers_in(text: str) -> set[str]:
+    """Digits in the text plus numbers written as words ("two hundred" -> 200, "thirty" -> 30),
+    so a reply that says 200 is checked fairly against documentation that says two hundred."""
+    text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)          # 1,000 -> 1000
+    text = re.sub(r"(?<=[a-z])-(?=[a-z])", " ", text, flags=re.I)  # twenty-five -> twenty five
+    found = set(re.findall(r"\b\d+(?:\.\d+)?\b", text))
+    total = current = 0
+    seen = after_scale = False
+    for tok in re.findall(r"[a-z]+|[^a-z\s]", text.lower()) + ["."]:
+        if tok in _UNITS or tok in _TENS:
+            # a word joins the number before it only as "twenty five" (a tens word then a unit) or
+            # straight after hundred/thousand; otherwise ("fifty, eighty") it starts a new number
+            tens_then_unit = current % 100 in _TENS.values() and 1 <= _UNITS.get(tok, 0) <= 9
+            if seen and not (after_scale or tens_then_unit):
+                found.add(str(total + current))
+                total = current = 0
+            current += _UNITS.get(tok, 0) + _TENS.get(tok, 0)
+            seen, after_scale = True, False
+        elif tok in _SCALES and seen:
+            current = max(current, 1) * _SCALES[tok]
+            if _SCALES[tok] >= 1000:
+                total, current = total + current, 0
+            after_scale = True
+        elif tok == "and" and seen and after_scale:
+            continue  # "two hundred and fifty" is one number
+        else:
+            if seen:
+                found.add(str(total + current))
+            total = current = 0
+            seen = after_scale = False
+    return found
 
 
 def _luhn(digits: str) -> bool:
@@ -122,13 +162,17 @@ def check_citations(draft: DraftAnswer, passages: list[Passage]) -> GuardrailRes
 
 
 def split_claims(answer: str) -> list[tuple[str, list[str]]]:
-    """Split into sentences and attach the passage ids each sentence cites."""
+    """Split into claims and attach the passage ids each one cites. Each line is split on its own,
+    and list markers ("1.", "-") are removed first, so a numbered step is one claim (not a bare
+    "2." fragment) and the step number is never mistaken for a fact to verify."""
     out = []
-    for sent in _SENT_SPLIT.split(answer.strip()):
-        ids = _MARKER.findall(sent)
-        clean = _MARKER.sub("", sent).strip()
-        if clean:
-            out.append((clean, ids))
+    for line in answer.strip().splitlines():
+        line = _LIST_MARK.sub("", line).strip()
+        for sent in _SENT_SPLIT.split(line):
+            ids = _MARKER.findall(sent)
+            clean = _MARKER.sub("", sent).strip()
+            if clean:
+                out.append((clean, ids))
     return out
 
 
@@ -138,20 +182,25 @@ def check_grounding(draft: DraftAnswer, passages: list[Passage], min_sim: float 
     last_ids: list[str] = []
     unsupported: list[str] = []
     to_check: list[tuple[str, list[str]]] = []
-    for sent, ids in claims:
+    for n, (sent, ids) in enumerate(claims):
         if _COURTESY.match(sent) and not re.search(r"\d", sent):
             continue  # greetings and sign-offs carry no factual claim
-        ids = ids or last_ids  # a sentence continuing a cited step inherits its citation
+        if sent.endswith(":") and not re.search(r"\d", sent):
+            continue  # a lead-in such as "To fix this, follow these steps:" introduces claims, makes none
+        # an uncited sentence inherits the citation of the step it continues, or failing that the one
+        # it introduces; it must still pass the number and similarity checks against that passage
+        nxt = next((i for _, i in claims[n + 1:] if i), [])
+        ids = ids or last_ids or nxt
         if not ids:
             unsupported.append(f"uncited: {sent[:80]}")
             continue
         last_ids = ids
         to_check.append((sent, ids))
-        # numbers in the claim must literally appear in the cited text
-        nums = set(re.findall(r"\b\d+(?:\.\d+)?\b", sent))
+        # numbers in the claim must appear in the cited text (as digits or words)
         cited_text = " ".join(by_id[i].text for i in ids if i in by_id)
-        if nums - set(re.findall(r"\b\d+(?:\.\d+)?\b", cited_text)):
-            unsupported.append(f"number not in source: {sent[:80]}")
+        missing = numbers_in(sent) - numbers_in(cited_text)
+        if missing:
+            unsupported.append(f"number not in source ({', '.join(sorted(missing))}): {sent[:80]}")
     if to_check:
         emb = get_embedder()
         sents = emb.embed([s for s, _ in to_check])

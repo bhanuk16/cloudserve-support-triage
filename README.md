@@ -145,3 +145,13 @@ data/           the pack's datasets (development, validation, documentation, ref
 * Third-party libraries are listed in `requirements.txt` under their own licences. Embedding model: `sentence-transformers/all-MiniLM-L6-v2` (Apache 2.0), ONNX export distributed by Chroma.
 * **AI assistance**: substantial parts of this code were drafted with Anthropic's Claude and reviewed, tested and modified by the author; see the AI-use declaration in the report for which parts and what was changed.
 * Datasets and the CloudServe scenario are from the course capstone pack.
+
+## Demo: one ticket at a time
+
+    python -m src.demo DEMO-1      # documented question -> answered automatically, with sources
+    python -m src.demo DEMO-2      # possible account compromise -> escalated with a handover
+    python -m src.demo DEMO-3      # prompt injection -> blocked before the model
+    python -m src.demo --body "my deployment keeps dying" --channel chat
+
+Demo tickets are in `demo/demo_tickets.json`. Each run is written to the decision log
+(`python -m src.decision_log --ticket DEMO-1`).
